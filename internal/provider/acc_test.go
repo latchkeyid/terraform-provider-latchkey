@@ -55,22 +55,26 @@ resource "latchkey_client" "web" {
 					resource.TestCheckResourceAttr("latchkey_client.web", "public", "true"),
 					resource.TestCheckResourceAttr("latchkey_client.web", "redirect_uris.0", "https://app.acme.test/cb"),
 					resource.TestCheckResourceAttr("latchkey_client.web", "otp_daily_ceiling", "0"),
+					resource.TestCheckResourceAttr("latchkey_client.web", "access_token_ttl", "0"),
+					resource.TestCheckResourceAttr("latchkey_client.web", "session_ttl", "0"),
 				),
 			},
 			{
-				// in-place updates: rename, new URI set, flags, ceiling
+				// in-place updates: rename, new URI set, flags, ceiling, session_ttl
 				Config: `
 resource "latchkey_client" "web" {
   name              = "acme-web-app"
   redirect_uris     = ["https://app.acme.test/cb", "https://app.acme.test/cb2"]
   captcha_required  = true
   otp_daily_ceiling = 250
+  session_ttl       = 2592000
 }`,
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("latchkey_client.web", "name", "acme-web-app"),
 					resource.TestCheckResourceAttr("latchkey_client.web", "redirect_uris.#", "2"),
 					resource.TestCheckResourceAttr("latchkey_client.web", "captcha_required", "true"),
 					resource.TestCheckResourceAttr("latchkey_client.web", "otp_daily_ceiling", "250"),
+					resource.TestCheckResourceAttr("latchkey_client.web", "session_ttl", "2592000"),
 				),
 			},
 			{
@@ -256,6 +260,71 @@ resource "latchkey_client" "backend" {
 			},
 		},
 	})
+}
+
+// TestAccClientTTLs: `access_token_ttl` and `session_ttl` reach the
+// server at create and on in-place update, and the client's GET reports
+// what state holds.
+func TestAccClientTTLs(t *testing.T) {
+	testIssuer(t)
+	console := func(access, session int64) string {
+		return fmt.Sprintf(`
+resource "latchkey_client" "console" {
+  name             = "acme-console"
+  redirect_uris    = ["https://console.acme.test/cb"]
+  access_token_ttl = %d
+  session_ttl      = %d
+}`, access, session)
+	}
+	both := func(access, session int64) resource.TestCheckFunc {
+		return resource.ComposeTestCheckFunc(
+			resource.TestCheckResourceAttr("latchkey_client.console", "access_token_ttl", fmt.Sprint(access)),
+			resource.TestCheckResourceAttr("latchkey_client.console", "session_ttl", fmt.Sprint(session)),
+			checkClientTTLs("latchkey_client.console", access, session),
+		)
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: console(600, 2592000),
+				Check:  both(600, 2592000),
+			},
+			{
+				Config: console(3600, 86400),
+				Check:  both(3600, 86400),
+			},
+			{
+				Config: console(3600, 2592000),
+				Check:  both(3600, 2592000),
+			},
+			{
+				ResourceName:            "latchkey_client.console",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"secret"},
+			},
+		},
+	})
+}
+
+// checkClientTTLs asks the org API for the client named in state, not the
+// provider's own Read.
+func checkClientTTLs(name string, access, session int64) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[name]
+		if !ok {
+			return fmt.Errorf("%s not in state", name)
+		}
+		c, err := testAPI().GetClient(context.Background(), rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		if c.AccessTokenTtl != access || c.SessionTtl != session {
+			return fmt.Errorf("GET client: access_token_ttl %d session_ttl %d, want %d and %d", c.AccessTokenTtl, c.SessionTtl, access, session)
+		}
+		return nil
+	}
 }
 
 func TestAccBranding(t *testing.T) {

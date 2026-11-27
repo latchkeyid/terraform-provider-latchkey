@@ -32,6 +32,8 @@ type stubClient struct {
 	CaptchaRequired     bool     `json:"captcha_required"`
 	AttestationRequired bool     `json:"attestation_required"`
 	OtpDailyCeiling     int64    `json:"otp_daily_ceiling"`
+	AccessTokenTtl      int64    `json:"access_token_ttl"`
+	SessionTtl          int64    `json:"session_ttl"`
 	ReviewEmail         string   `json:"review_email"`
 	ReviewPhone         string   `json:"review_phone"`
 	ReviewDomain        string   `json:"review_domain"`
@@ -550,6 +552,11 @@ func newStub(org string) *httptest.Server {
 	mux.HandleFunc("POST "+prefix+"/clients/otp-ceiling", clientSetter(func(c *stubClient, b map[string]any) {
 		v, _ := b["otp_daily_ceiling"].(float64)
 		c.OtpDailyCeiling = int64(v)
+	}))
+	mux.HandleFunc("POST "+prefix+"/clients/ttls", clientSetter(func(c *stubClient, b map[string]any) {
+		at, _ := b["access_token_ttl"].(float64)
+		st, _ := b["session_ttl"].(float64)
+		c.AccessTokenTtl, c.SessionTtl = int64(at), int64(st)
 	}))
 	mux.HandleFunc("POST "+prefix+"/clients/review-login", clientSetter(func(c *stubClient, b map[string]any) {
 		c.ReviewEmail = strings.ToLower(strings.TrimSpace(str(b, "review_email")))

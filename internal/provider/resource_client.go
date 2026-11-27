@@ -44,6 +44,8 @@ type clientModel struct {
 	CaptchaRequired     types.Bool   `tfsdk:"captcha_required"`
 	AttestationRequired types.Bool   `tfsdk:"attestation_required"`
 	OtpDailyCeiling     types.Int64  `tfsdk:"otp_daily_ceiling"`
+	AccessTokenTTL      types.Int64  `tfsdk:"access_token_ttl"`
+	SessionTTL          types.Int64  `tfsdk:"session_ttl"`
 	Exchange            types.Object `tfsdk:"exchange"`
 	ReviewLogin         types.Object `tfsdk:"review_login"`
 	Product             types.String `tfsdk:"product"`
@@ -131,6 +133,14 @@ func (r *clientResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"otp_daily_ceiling": schema.Int64Attribute{
 				Optional: true, Computed: true, Default: int64default.StaticInt64(0),
 				Description: "Daily SMS budget for this client; 0 uses the platform default.",
+			},
+			"access_token_ttl": schema.Int64Attribute{
+				Optional: true, Computed: true, Default: int64default.StaticInt64(0),
+				Description: "Access token lifetime, seconds (60–86400); 0 = 1h (ADR 001).",
+			},
+			"session_ttl": schema.Int64Attribute{
+				Optional: true, Computed: true, Default: int64default.StaticInt64(0),
+				Description: "The session's inactivity window, seconds (300–7776000): rescheduled to last_refresh + session_ttl on every refresh. 0 = 30 days (ADR 001).",
 			},
 			"exchange": schema.SingleNestedAttribute{
 				Optional: true,
@@ -370,6 +380,11 @@ func (r *clientResource) applySettings(ctx context.Context, id string, plan, pri
 			return err
 		}
 	}
+	if plan.AccessTokenTTL.ValueInt64() != prior.AccessTokenTTL.ValueInt64() || plan.SessionTTL.ValueInt64() != prior.SessionTTL.ValueInt64() {
+		if err := r.api.SetClientTokenTtls(ctx, id, plan.AccessTokenTTL.ValueInt64(), plan.SessionTTL.ValueInt64()); err != nil {
+			return err
+		}
+	}
 	// one endpoint for the whole block; the server converges an equal set,
 	// so re-sending on any change is cheap and a removed block clears it
 	if !plan.Exchange.Equal(prior.Exchange) && !(plan.Exchange.IsNull() && prior.Exchange.IsNull()) {
@@ -418,6 +433,8 @@ func (r *clientResource) Read(ctx context.Context, req resource.ReadRequest, res
 	state.CaptchaRequired = types.BoolValue(c.CaptchaRequired)
 	state.AttestationRequired = types.BoolValue(c.AttestationRequired)
 	state.OtpDailyCeiling = types.Int64Value(c.OtpDailyCeiling)
+	state.AccessTokenTTL = types.Int64Value(c.AccessTokenTtl)
+	state.SessionTTL = types.Int64Value(c.SessionTtl)
 	state.Exchange = exchangeValue(ctx, c, state.Exchange)
 	state.ReviewLogin = reviewLoginValue(ctx, c, state.ReviewLogin)
 	if !state.Product.IsNull() {
