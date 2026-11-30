@@ -309,6 +309,10 @@ type OidcClient struct {
 	CaptchaRequired     bool     `json:"captcha_required"`
 	AttestationRequired bool     `json:"attestation_required"`
 	OtpDailyCeiling     int64    `json:"otp_daily_ceiling"`
+	// per-client TTLs, seconds; 0 = the platform default (access token 1h,
+	// session 30d — ADR 001)
+	AccessTokenTtl int64 `json:"access_token_ttl"`
+	SessionTtl     int64 `json:"session_ttl"`
 	// the store-review / test-identity principals; the fixed code never
 	// comes back from the API
 	ReviewEmail  string `json:"review_email"`
@@ -380,6 +384,15 @@ func (c *Client) SetClientAttestation(ctx context.Context, id string, required b
 
 func (c *Client) SetClientOtpCeiling(ctx context.Context, id string, ceiling int64) error {
 	return c.do(ctx, http.MethodPost, "/clients/otp-ceiling", map[string]any{"client_id": id, "otp_daily_ceiling": ceiling}, nil)
+}
+
+// SetClientTokenTtls sets the client's access-token and session TTLs,
+// seconds; 0 for either means the platform default (ADR 001: access
+// token 1h, session 30d).
+func (c *Client) SetClientTokenTtls(ctx context.Context, id string, accessTokenTtl, sessionTtl int64) error {
+	return c.do(ctx, http.MethodPost, "/clients/ttls", map[string]any{
+		"client_id": id, "access_token_ttl": accessTokenTtl, "session_ttl": sessionTtl,
+	}, nil)
 }
 
 // SetClientExchange configures the client as an RFC 8693 actor. Empty
