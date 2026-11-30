@@ -1,0 +1,17 @@
+# Hosts this repository's Mesh jobs may reach beyond the platform's
+# baseline (runsheet platform/meshconfig/egress.go: exact hostnames, per
+# job kind).
+#
+# validate (.runsheet/validate.yml): the provider's acceptance tests
+# (terraform-plugin-testing) download the Terraform CLI from HashiCorp's
+# releases and check its version against the checkpoint API. Without
+# these the unit suite fails before any test runs (403 from
+# checkpoint-api.hashicorp.com; people-stay-signed-in-across-every-console
+# item 3, 30 Nov 2026). The build kind runs the same tests.
+egress:
+  validate:
+    - releases.hashicorp.com
+    - checkpoint-api.hashicorp.com
+  build:
+    - releases.hashicorp.com
+    - checkpoint-api.hashicorp.com
