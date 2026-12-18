@@ -75,8 +75,34 @@ type stubRole struct {
 	DisplayName  string   `json:"display_name"`
 	Capabilities []string `json:"capabilities"`
 	BaseLevel    string   `json:"base_level"`
+	SoleHolder   bool     `json:"sole_holder"`
 	Retired      bool     `json:"-"`
 }
+
+// stubSelfServe is the stored setting: PerDay 0 means unset (the API
+// answers the default, 10).
+type stubSelfServe struct {
+	Enabled      bool
+	FounderLevel string
+	FounderRoles []string
+	PerDay       int64
+}
+
+func (s stubSelfServe) view() map[string]any {
+	perDay := s.PerDay
+	if perDay == 0 {
+		perDay = 10
+	}
+	roles := s.FounderRoles
+	if roles == nil {
+		roles = []string{}
+	}
+	return map[string]any{"enabled": s.Enabled, "founder_level": s.FounderLevel, "founder_roles": roles, "max_per_identity_per_day": perDay}
+}
+
+// stubCorsOriginRe is aggregates.NormalizeCorsOrigin's shape after
+// lower-casing and dropping one trailing slash.
+var stubCorsOriginRe = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$`)
 
 type stubBinding struct {
 	Ns    string   `json:"ns"`
@@ -120,6 +146,8 @@ type stubState struct {
 	webhooks   map[string]*stubWebhook // url
 	sandboxes  map[string]string       // the org's named sandboxes: name → slug ({org}-{name})
 	orgs       map[string]*stubOrg     // the estate's created orgs, by slug
+	cors       []string                // ADR 044 browser origins, stored form
+	selfServe  stubSelfServe           // ADR 045 self-serve tenants
 	// ADR 012: the house org's tenants an org binds to, by key; the
 	// bound-only invariant (slice 5); and whether the stub's credential
 	// is platform staff (the production estate client is: tagged "*")
@@ -293,6 +321,8 @@ func newStub(org string) *httptest.Server {
 		if sb, ok := s.sandboxes["sandbox"]; ok {
 			out["sandbox"] = sb
 		}
+		out["cors_origins"] = append([]string{}, s.cors...)
+		out["self_serve_tenants"] = s.selfServe.view()
 		json.NewEncoder(w).Encode(out)
 	}))
 	// named sandboxes (ADR 012 slice 2): {org}-{name}, convergent create;
@@ -988,6 +1018,98 @@ func newStub(org string) *httptest.Server {
 		json.NewEncoder(w).Encode(map[string]any{"items": items})
 	}))
 
+	// browser origins (ADR 044): the PUT is the whole list, each entry
+	// normalized (lower-cased, trailing slash dropped, duplicates
+	// collapsed), one bad entry refuses the lot
+	mux.HandleFunc("GET "+prefix+"/cors-origins", authed(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"org": org, "cors_origins": append([]string{}, s.cors...)})
+	}))
+	mux.HandleFunc("PUT "+prefix+"/cors-origins", authed(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			CorsOrigins *[]string `json:"cors_origins"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil || b.CorsOrigins == nil {
+			oops(w, http.StatusBadRequest, "cors_origins is required (an empty list clears it)")
+			return
+		}
+		next := []string{}
+		for _, o := range *b.CorsOrigins {
+			o = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(o)), "/")
+			if !stubCorsOriginRe.MatchString(o) {
+				oops(w, http.StatusBadRequest, fmt.Sprintf("%q is not an exact https origin", o))
+				return
+			}
+			if !slices.Contains(next, o) {
+				next = append(next, o)
+			}
+		}
+		if len(next) > 20 {
+			oops(w, http.StatusBadRequest, "too many cors origins")
+			return
+		}
+		created := !slices.Equal(next, s.cors)
+		s.cors = next
+		json.NewEncoder(w).Encode(map[string]any{"org": org, "cors_origins": next, "created": created})
+	}))
+
+	// self-serve tenants (ADR 045): the PUT is the whole setting (also
+	// accepted wrapped); enabled required, founder_level required while
+	// enabled, founder roles live in the registry, cap 0–1000 (0 = 10)
+	mux.HandleFunc("GET "+prefix+"/self-serve-tenants", authed(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"org": org, "self_serve_tenants": s.selfServe.view()})
+	}))
+	mux.HandleFunc("PUT "+prefix+"/self-serve-tenants", authed(func(w http.ResponseWriter, r *http.Request) {
+		type setting struct {
+			Enabled              *bool    `json:"enabled"`
+			FounderLevel         string   `json:"founder_level"`
+			FounderRoles         []string `json:"founder_roles"`
+			MaxPerIdentityPerDay int64    `json:"max_per_identity_per_day"`
+		}
+		var b struct {
+			setting
+			Wrapped *setting `json:"self_serve_tenants"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			oops(w, http.StatusBadRequest, "bad request body")
+			return
+		}
+		in := b.setting
+		if b.Wrapped != nil {
+			in = *b.Wrapped
+		}
+		if in.Enabled == nil {
+			oops(w, http.StatusBadRequest, "enabled is required (false switches self-serve tenants off)")
+			return
+		}
+		switch in.FounderLevel {
+		case "admin", "member", "viewer":
+		case "":
+			if *in.Enabled {
+				oops(w, http.StatusBadRequest, "founder_level is required when self-serve tenants are enabled: admin, member or viewer")
+				return
+			}
+		default:
+			oops(w, http.StatusBadRequest, "founder_level must be admin, member or viewer")
+			return
+		}
+		if in.MaxPerIdentityPerDay < 0 || in.MaxPerIdentityPerDay > 1000 {
+			oops(w, http.StatusBadRequest, "max_per_identity_per_day must be between 1 and 1000 (0 or absent is the default, 10)")
+			return
+		}
+		roles := []string{}
+		for _, role := range in.FounderRoles {
+			if live, ok := s.roles[role]; !ok || live.Retired {
+				oops(w, http.StatusBadRequest, fmt.Sprintf("role %q is not defined for this organization — declare it via POST /org/%s/roles first", role, org))
+				return
+			}
+			if !slices.Contains(roles, role) {
+				roles = append(roles, role)
+			}
+		}
+		s.selfServe = stubSelfServe{Enabled: *in.Enabled, FounderLevel: in.FounderLevel, FounderRoles: roles, PerDay: in.MaxPerIdentityPerDay}
+		json.NewEncoder(w).Encode(map[string]any{"org": org, "self_serve_tenants": s.selfServe.view(), "created": true})
+	}))
+
 	// role registry: define is a full-overwrite upsert (and un-retires);
 	// the list never shows retired roles
 	mux.HandleFunc("GET "+prefix+"/roles", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -1022,7 +1144,8 @@ func newStub(org string) *httptest.Server {
 			oops(w, http.StatusBadRequest, "base_level must be admin, member or viewer")
 			return
 		}
-		s.roles[slug] = &stubRole{Slug: slug, DisplayName: str(b, "display_name"), Capabilities: caps, BaseLevel: level}
+		sole, _ := b["sole_holder"].(bool) // whole: omitted is false
+		s.roles[slug] = &stubRole{Slug: slug, DisplayName: str(b, "display_name"), Capabilities: caps, BaseLevel: level, SoleHolder: sole}
 		json.NewEncoder(w).Encode(map[string]string{"status": "defined", "slug": slug})
 	}))
 	mux.HandleFunc("POST "+prefix+"/roles/{role}/retire", authed(func(w http.ResponseWriter, r *http.Request) {

@@ -676,6 +676,69 @@ func (c *Client) ArchiveTenant(ctx context.Context, slug string) error {
 	return c.do(ctx, http.MethodPost, "/tenants/"+url.PathEscape(slug)+"/archive", map[string]any{}, nil)
 }
 
+// ---- browser origins (ADR 044) ----
+
+// CorsOrigins reads the org's browser-origin list: the exact https
+// origins a product's UI calls /org/{slug}/… from with a bearer.
+func (c *Client) CorsOrigins(ctx context.Context) ([]string, error) {
+	var out struct {
+		CorsOrigins []string `json:"cors_origins"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/cors-origins", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.CorsOrigins, nil
+}
+
+// SetCorsOrigins replaces the whole list; an empty list clears it.
+func (c *Client) SetCorsOrigins(ctx context.Context, origins []string) error {
+	if origins == nil {
+		origins = []string{}
+	}
+	return c.do(ctx, http.MethodPut, "/cors-origins", map[string]any{"cors_origins": origins}, nil)
+}
+
+// ---- self-serve tenants (ADR 045) ----
+
+// SelfServeTenants is whether any signed-in person may claim a tenant in
+// the org, and what its founder is granted. MaxPerIdentityPerDay reads
+// back as the cap that applies (10 when unset); 0 on write means unset.
+type SelfServeTenants struct {
+	Enabled              bool     `json:"enabled"`
+	FounderLevel         string   `json:"founder_level"`
+	FounderRoles         []string `json:"founder_roles"`
+	MaxPerIdentityPerDay int64    `json:"max_per_identity_per_day"`
+}
+
+// DefaultSelfServePerDay is the server's cap when none is set.
+const DefaultSelfServePerDay = 10
+
+func (c *Client) GetSelfServeTenants(ctx context.Context) (*SelfServeTenants, error) {
+	var out struct {
+		SelfServeTenants SelfServeTenants `json:"self_serve_tenants"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/self-serve-tenants", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out.SelfServeTenants, nil
+}
+
+// SetSelfServeTenants replaces the whole setting; {"enabled": false}
+// switches self-serve tenants off.
+func (c *Client) SetSelfServeTenants(ctx context.Context, s SelfServeTenants) error {
+	body := map[string]any{"enabled": s.Enabled}
+	if s.FounderLevel != "" {
+		body["founder_level"] = s.FounderLevel
+	}
+	if len(s.FounderRoles) > 0 {
+		body["founder_roles"] = s.FounderRoles
+	}
+	if s.MaxPerIdentityPerDay != 0 {
+		body["max_per_identity_per_day"] = s.MaxPerIdentityPerDay
+	}
+	return c.do(ctx, http.MethodPut, "/self-serve-tenants", body, nil)
+}
+
 // ---- role definitions ----
 
 type Role struct {
@@ -683,6 +746,9 @@ type Role struct {
 	DisplayName  string   `json:"display_name"`
 	Capabilities []string `json:"capabilities"`
 	BaseLevel    string   `json:"base_level"`
+	// SoleHolder (ADR 044): at most one live grant per tenant holds the
+	// role; it moves by transfer.
+	SoleHolder bool `json:"sole_holder"`
 }
 
 // Roles lists the org's live role registry — retired roles never appear.
@@ -721,6 +787,8 @@ func (c *Client) DefineRole(ctx context.Context, role Role) error {
 	if role.BaseLevel != "" {
 		body["base_level"] = role.BaseLevel
 	}
+	// the define is whole: an omitted sole_holder is false, so always send it
+	body["sole_holder"] = role.SoleHolder
 	return c.do(ctx, http.MethodPost, "/roles", body, nil)
 }
 
