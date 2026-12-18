@@ -34,6 +34,28 @@ resource "latchkey_role" "manager" {
   base_level   = "admin"
 }
 
+# One owner seat per tenant: a sole_holder role is held by at most one
+# live grant per tenant and moves by tenant transfer.
+resource "latchkey_role" "owner" {
+  slug         = "owner"
+  display_name = "Owner"
+  base_level   = "admin"
+  sole_holder  = true
+}
+
+# Any signed-in person may claim a tenant; its founder is granted admin
+# and the owner seat. max_per_identity_per_day defaults to 10.
+resource "latchkey_self_serve_tenants" "this" {
+  enabled       = true
+  founder_level = "admin"
+  founder_roles = [latchkey_role.owner.slug]
+}
+
+# The exact https origins a product's own UI calls the org API from.
+resource "latchkey_cors_origins" "this" {
+  origins = ["https://team.acme.com"]
+}
+
 resource "latchkey_team" "staff" {
   slug         = "shop-staff"
   tenant       = latchkey_tenant.shop.slug

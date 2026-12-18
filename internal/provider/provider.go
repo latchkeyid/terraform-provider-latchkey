@@ -129,6 +129,8 @@ func (p *latchkeyProvider) Resources(context.Context) []func() resource.Resource
 		newWebhookResource,
 		newGithubSigninResource,
 		newGithubAppResource,
+		newCorsOriginsResource,
+		newSelfServeTenantsResource,
 	}
 }
 

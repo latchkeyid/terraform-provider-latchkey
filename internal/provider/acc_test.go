@@ -800,6 +800,7 @@ resource "latchkey_role" "resident" {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("latchkey_role.resident", "id", "resident"),
 					resource.TestCheckResourceAttr("latchkey_role.resident", "base_level", "member"),
+					resource.TestCheckResourceAttr("latchkey_role.resident", "sole_holder", "false"),
 				),
 			},
 			{
@@ -822,8 +823,55 @@ resource "latchkey_role" "resident" {
 					resource.TestCheckResourceAttr("latchkey_role.resident", "capabilities.0", "manages_tenant"),
 				),
 			},
+			{
+				// sole_holder (ADR 044) is part of the whole definition: an
+				// in-place update, read back from the registry
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("latchkey_role.resident", plancheck.ResourceActionUpdate),
+					},
+				},
+				Config: `
+resource "latchkey_role" "resident" {
+  slug         = "resident"
+  display_name = "Building manager"
+  base_level   = "admin"
+  sole_holder  = true
+}`,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("latchkey_role.resident", "sole_holder", "true"),
+					checkRoleSoleHolder("resident", true),
+				),
+			},
+			{
+				// dropping it from config defaults back to false — the define
+				// sends it, so the registry follows
+				Config: `
+resource "latchkey_role" "resident" {
+  slug         = "resident"
+  display_name = "Building manager"
+  base_level   = "admin"
+}`,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("latchkey_role.resident", "sole_holder", "false"),
+					checkRoleSoleHolder("resident", false),
+				),
+			},
 		},
 	})
+}
+
+func checkRoleSoleHolder(slug string, want bool) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		role, err := testAPI().GetRole(context.Background(), slug)
+		if err != nil {
+			return err
+		}
+		if role.SoleHolder != want {
+			return fmt.Errorf("role %s sole_holder = %v in the registry, want %v", slug, role.SoleHolder, want)
+		}
+		return nil
+	}
 }
 
 func TestAccTeam(t *testing.T) {
