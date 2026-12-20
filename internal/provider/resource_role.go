@@ -5,6 +5,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -34,6 +35,7 @@ type roleModel struct {
 	DisplayName  types.String `tfsdk:"display_name"`
 	BaseLevel    types.String `tfsdk:"base_level"`
 	Capabilities types.List   `tfsdk:"capabilities"`
+	SoleHolder   types.Bool   `tfsdk:"sole_holder"`
 }
 
 func (r *roleResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -72,6 +74,12 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 					"spelling of `base_level = \"admin\"`) lets holders manage the tenant's SSO, keys and members.",
 				Validators: []validator.List{listvalidator.ValueStringsAre(stringvalidator.OneOf("manages_tenant"))},
 			},
+			"sole_holder": schema.BoolAttribute{
+				Optional: true, Computed: true, Default: booldefault.StaticBool(false),
+				Description: "At most one live grant per tenant holds the role (an owner seat, a chair). A " +
+					"second grant of it is refused; the role moves between holders by tenant transfer. " +
+					"Defaults to false.",
+			},
 		},
 	}
 }
@@ -88,6 +96,7 @@ func (r *roleResource) define(ctx context.Context, plan roleModel) error {
 		DisplayName:  plan.DisplayName.ValueString(),
 		BaseLevel:    plan.BaseLevel.ValueString(),
 		Capabilities: stringList(ctx, plan.Capabilities),
+		SoleHolder:   plan.SoleHolder.ValueBool(),
 	})
 }
 
@@ -125,6 +134,7 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	state.DisplayName = types.StringValue(role.DisplayName)
 	state.BaseLevel = stringOrNull(role.BaseLevel, state.BaseLevel)
 	state.Capabilities = stringListValue(ctx, role.Capabilities, state.Capabilities)
+	state.SoleHolder = types.BoolValue(role.SoleHolder)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
 

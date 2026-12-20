@@ -3,7 +3,7 @@
 Manage a [Latchkey](https://latchkey.id) organization's configuration as
 code: OIDC clients, membership grants, custom auth domains, hosted-page
 branding, mail templates, tenants, role definitions, teams, tenant
-grants and API keys — everything the org API exposes.
+grants, API keys, browser (CORS) origins and self-serve tenants — everything the org API exposes.
 
 The provider authenticates as the org's **own confidential service
 client** (OAuth2 `client_credentials`), so Terraform can do exactly what
@@ -119,6 +119,28 @@ resource "latchkey_role" "manager" {
   base_level   = "admin"
 }
 
+# One owner seat per tenant: a sole_holder role is held by at most one
+# live grant per tenant and moves by tenant transfer.
+resource "latchkey_role" "owner" {
+  slug         = "owner"
+  display_name = "Owner"
+  base_level   = "admin"
+  sole_holder  = true
+}
+
+# Any signed-in person may claim a tenant; its founder is granted admin
+# and the owner seat. max_per_identity_per_day defaults to 10.
+resource "latchkey_self_serve_tenants" "this" {
+  enabled       = true
+  founder_level = "admin"
+  founder_roles = [latchkey_role.owner.slug]
+}
+
+# The exact https origins a product's own UI calls the org API from.
+resource "latchkey_cors_origins" "this" {
+  origins = ["https://team.acme.com"]
+}
+
 resource "latchkey_team" "franchisees" {
   slug         = "franchisees"
   tenant       = latchkey_tenant.hq.slug
@@ -171,7 +193,9 @@ Every provider attribute falls back to the environment: `LATCHKEY_ISSUER`,
 | `latchkey_grant` | One identity's membership in the org | Revokes the membership |
 | `latchkey_api_key` | A tenant API key — secret (`lk_live_`) or publishable (`lk_pk_live_`, `browser = true`; add `allowed_origins` for a web bundle, omit it for an unrestricted key a native app or server SDK embeds). Immutable: any change replaces the key, which is rotation; the plaintext lands in the sensitive `key` attribute | Revokes the key |
 | `latchkey_tenant` | A tenant — display name, enterprise `parent` pointer, `sso_required`. Creation is claim-style and convergent | **Archives — one-way, and the slug is never claimable again** |
-| `latchkey_role` | A role definition in the org registry: display name, `base_level` (admin/member/viewer conferred at mint), `capabilities` | Retires — confers nothing, refuses new grants; redefining un-retires |
+| `latchkey_role` | A role definition in the org registry: display name, `base_level` (admin/member/viewer conferred at mint), `capabilities`, `sole_holder` (at most one live grant per tenant holds it; it moves by tenant transfer — default false) | Retires — confers nothing, refuses new grants; redefining un-retires |
+| `latchkey_self_serve_tenants` | Org singleton (ADR 045): whether any signed-in person may claim a tenant (`enabled`), the founder's grant on it (`founder_level` admin/member/viewer — required while enabled — and registry `founder_roles`), and `max_per_identity_per_day` (1–1000, default 10) | Switches self-serve tenants off (`enabled = false`) |
+| `latchkey_cors_origins` | Org singleton (ADR 044): `origins`, the exact lower-case `https://` origins (max 20) a product's own UI calls the org API from with a bearer | Clears the list |
 | `latchkey_team` | A team under a tenant and its bindings (what membership confers). Hand-managed only — SCIM-synced teams belong to the IdP | Soft-deletes — the slug stays retired forever |
 | `latchkey_team_member` | One identity's place on a hand-managed team (by email; the identity is ensured) | Removes the member |
 | `latchkey_tenant_grant` | One identity's grant on a `{org}/{tenant}` namespace: level + registry roles. Org-level roles deliberately stay behind the owner-gated invite flow | Revokes the grant |
