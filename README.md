@@ -21,7 +21,7 @@ terraform {
 }
 
 provider "latchkey" {
-  issuer = "https://auth.latchkey.id" # or your custom auth domain
+  issuer = "https://auth.anythink.io" # or your custom auth domain
   org    = "acme"
   # client_id / client_secret via LATCHKEY_CLIENT_ID / LATCHKEY_CLIENT_SECRET
 }
@@ -97,7 +97,7 @@ resource "latchkey_org_sandbox" "staging" {
 
 provider "latchkey" {
   alias  = "sandbox"
-  issuer = "https://auth.latchkey.id"
+  issuer = "https://auth.anythink.io"
   org    = latchkey_org_sandbox.env.slug
 }
 
@@ -111,6 +111,13 @@ resource "latchkey_client" "app_sandbox" {
 
 Every provider attribute falls back to the environment: `LATCHKEY_ISSUER`,
 `LATCHKEY_ORG`, `LATCHKEY_CLIENT_ID`, `LATCHKEY_CLIENT_SECRET`.
+
+`issuer` is the platform issuer `https://auth.anythink.io` or the org's
+custom auth domain. `https://auth.latchkey.id` was the platform issuer
+until 2026-12-30 (Latchkey ADR 057); a configuration that still names it
+keeps working while it is retired, with the same service client, so move
+it to `https://auth.anythink.io` at your convenience. No resource stores
+the issuer, so the change plans no update.
 
 ## Resources
 
@@ -145,7 +152,7 @@ the console:
 ```hcl
 provider "latchkey" {
   alias  = "estate"
-  issuer = "https://auth.latchkey.id"
+  issuer = "https://auth.anythink.io"
   org    = "latchkey"
   # LATCHKEY_CLIENT_ID / LATCHKEY_CLIENT_SECRET: the estate's client
 }
@@ -159,7 +166,7 @@ resource "latchkey_org" "wardroom" {
 
 provider "latchkey" {
   alias         = "wardroom"
-  issuer        = "https://auth.latchkey.id"
+  issuer        = "https://auth.anythink.io"
   org           = latchkey_org.wardroom.slug
   client_id     = latchkey_org.wardroom.terraform_client_id
   client_secret = latchkey_org.wardroom.terraform_client_secret

@@ -49,7 +49,7 @@ func (p *latchkeyProvider) Schema(_ context.Context, _ provider.SchemaRequest, r
 		Attributes: map[string]schema.Attribute{
 			"issuer": schema.StringAttribute{
 				Optional:    true,
-				Description: "Base URL of the Latchkey issuer (e.g. https://auth.latchkey.id). Falls back to LATCHKEY_ISSUER.",
+				Description: "Base URL of the Latchkey issuer: the platform issuer https://auth.anythink.io, or the org's custom auth domain. Falls back to LATCHKEY_ISSUER. https://auth.latchkey.id, the platform issuer until 2026-12-30, still works while it is retired.",
 			},
 			"org": schema.StringAttribute{
 				Optional:    true,
